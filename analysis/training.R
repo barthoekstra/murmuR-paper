@@ -57,13 +57,12 @@ tuned_metrics <- c(
 annotate_peaknights <- function(preds, height_cutoff = FALSE, top_n = 10) {
   preds %>%
     { if (height_cutoff) filter(., height <= 250) else . } %>%
-    group_by(datetime) %>%
-    mutate(
+    group_by(night_num, datetime) %>%
+    summarise(
       vid_pred  = sum(response) * 0.05,
-      vid_truth = sum(truth) * 0.05
+      vid_truth = sum(truth) * 0.05,
+      .groups = "drop_last"
     ) %>%
-    ungroup() %>%
-    group_by(night_num) %>%
     summarise(
       sum_vid_pred  = sum(vid_pred),
       sum_vid_truth = sum(vid_truth),
@@ -71,8 +70,8 @@ annotate_peaknights <- function(preds, height_cutoff = FALSE, top_n = 10) {
       x_max = max(datetime)
     ) %>%
     mutate(
-      vid_pred_rank  = rank(-sum_vid_pred,  ties.method = "min"),
-      vid_truth_rank = rank(-sum_vid_truth, ties.method = "min"),
+      vid_pred_rank  = rank(-sum_vid_pred,  ties.method = "first"),
+      vid_truth_rank = rank(-sum_vid_truth, ties.method = "first"),
       peak_pred  = as.numeric(vid_pred_rank  <= top_n),
       peak_truth = as.numeric(vid_truth_rank <= top_n),
       peak_both  = as.integer(peak_pred & peak_truth)
