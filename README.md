@@ -15,7 +15,7 @@ This repository contains the code to reproduce all analyses and figures presente
 
 ```r
 # install.packages("remotes")
-remotes::install_github("barthoekstra/murmuR@77ee203b8886463eab1e0c5dc57fbcc59a7b82c1")
+remotes::install_github("barthoekstra/murmuR@46ebb9ebae31142b60081b0ca040ac78fb60951e")
 ```
 
 ### Configure data path
