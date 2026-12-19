@@ -21,19 +21,17 @@ library(future.apply)
 # library(mlr3extralearners)
 
 # --- Options -------------------------------------------------
-# options(murmuR.data_path = "/data/birdcloudstorage-tvm/ibm-ml-refactor/data/")
-options(murmuR.data_path = "/data/birdcloudstorage-tvm/ibm-ml/data/")
-
-# Separate output path so writes never touch the read-only source data.
-# Uses the same subdirectory structure as the source store.
-out_path <- function(...) file.path("/data/birdcloudstorage-tvm/ibm-ml-refactor/data", ...)
+# Set options(murmuR.data_path = ...) before running the analysis.
+# Use a separate output directory if the source data are read-only.
+out_path <- function(...) {
+  file.path(getOption("murmuR.output_path", getOption("murmuR.data_path")), ...)
+}
 future::plan(future::multisession)
 progressr::handlers("progress")
 options(future.globals.maxSize = 8000 * 1024^2)
 
 # --- Shared constants ----------------------------------------
 dataset      <- "hourly"
-env_sampling <- c("dynamic", "static_stopover_enroute", "static_stopover", "radar")
 
 metrics <- c(
   "regr.rmse", "regr.rsq",
@@ -59,13 +57,12 @@ tuned_metrics <- c(
 annotate_peaknights <- function(preds, height_cutoff = FALSE, top_n = 10) {
   preds %>%
     { if (height_cutoff) filter(., height <= 250) else . } %>%
-    group_by(datetime) %>%
-    mutate(
+    group_by(night_num, datetime) %>%
+    summarise(
       vid_pred  = sum(response) * 0.05,
-      vid_truth = sum(truth) * 0.05
+      vid_truth = sum(truth) * 0.05,
+      .groups = "drop_last"
     ) %>%
-    ungroup() %>%
-    group_by(night_num) %>%
     summarise(
       sum_vid_pred  = sum(vid_pred),
       sum_vid_truth = sum(vid_truth),
@@ -73,8 +70,8 @@ annotate_peaknights <- function(preds, height_cutoff = FALSE, top_n = 10) {
       x_max = max(datetime)
     ) %>%
     mutate(
-      vid_pred_rank  = rank(-sum_vid_pred,  ties.method = "min"),
-      vid_truth_rank = rank(-sum_vid_truth, ties.method = "min"),
+      vid_pred_rank  = rank(-sum_vid_pred,  ties.method = "first"),
+      vid_truth_rank = rank(-sum_vid_truth, ties.method = "first"),
       peak_pred  = as.numeric(vid_pred_rank  <= top_n),
       peak_truth = as.numeric(vid_truth_rank <= top_n),
       peak_both  = as.integer(peak_pred & peak_truth)
@@ -360,57 +357,9 @@ fs_top_features %>%
 # 3. Sampling benchmark
 # ============================================================
 
-for (radar in names(radars_named)) {
-  for (season in names(months_seasons)) {
-    for (sampling in env_sampling) {
-      file_out <- sprintf(
-        out_path("models/sampling_benchmarks/sampling_benchmark_tweedie_%s_%s_%s.RDS"),
-        radar, season, sampling
-      )
-
-      task <- create_task(radar, season, sampling = sampling, dataset = "hourly")
-      selected_features <- readRDS(sprintf(
-        out_path("models/hpo/fs_selected_top_features_%s_%s_%s.RDS"),
-        radar, season, sampling
-      ))
-      task$select(selected_features)
-
-      learner <- lrn("regr.lightgbm",
-                     objective  = "tweedie",
-                     verbose    = 1,
-                     num_threads = future::availableCores() - 1,
-                     id         = paste0("lgbm_twdie_", sampling))
-
-      years <- unique(task$data(cols = "year")$year)
-      set.seed(42)
-      cv <- rsmp("cv", folds = length(years))
-      cv$instantiate(task)
-
-      design <- benchmark_grid(task, learner, cv)
-
-      set.seed(42)
-      tic("Benchmark run")
-      bmr <- benchmark(design, store_models = FALSE)
-      toc()
-
-      bmr_score <- bmr$score(measures = msrs(list(
-        "regr.rmse", "regr.rsq",
-        "regr.peaknights", "regr.peaknightslowalt",
-        "regr.propmig", "regr.propmiglowalt",
-        "regr.propmigrtt", "regr.propmiglowaltrtt",
-        "regr.peakhours", "regr.peakhourslowalt"
-      )))
-      bmr_score$radar    <- radar
-      bmr_score$season   <- season
-      bmr_score$sampling <- sampling
-      bmr_score$learner_id <- learner$id
-      bmr_score$year     <- cv$instance$row_id
-
-      bmr_score <- select(bmr_score, -c(uhash, task, learner, resampling, prediction_test))
-      saveRDS(bmr_score, file_out)
-    }
-  }
-}
+# Select predictors again within each training fold for Figure 2.
+source("analysis/sampling_benchmark.R")
+run_sampling_benchmarks(out_path = out_path)
 
 
 # ============================================================

@@ -1,11 +1,14 @@
-library(tidyverse)
+library(dplyr)
+library(tidyr)
+library(ggplot2)
 library(data.table)
 library(ggpp)
 library(ggsci)
 library(ggrepel)
 
 library(murmuR)
-options(murmuR.data_path = "/data/birdcloudstorage-tvm/ibm-ml-refactor/data/")
+dir.create(murmuR_path("models/cum_mtr_ranked_hours"), recursive = TRUE, showWarnings = FALSE)
+dir.create(murmuR_path("models/plots"), recursive = TRUE, showWarnings = FALSE)
 
 for (sampling in c("dynamic", "radar")) {
 for (radar in names(radars_named)) {
@@ -13,7 +16,7 @@ for (radar in names(radars_named)) {
     print(sprintf("Parsing %s %s %s", radar, season, sampling))
     preds_files <- sprintf(murmuR_path("models/predictions/regr.rmse_%s/%s/*_%s_*_preds.RDS"), sampling, radar, season)
     preds <- Sys.glob(preds_files) %>%
-      mclapply(readRDS) %>%
+      lapply(readRDS) %>%
       bind_rows()
 
     preds %>%
@@ -39,8 +42,7 @@ for (radar in names(radars_named)) {
              year = as.factor(year)) -> mtr_pred
 
     mtr_pred %>%
-      mutate(cumsum50 = abs(50 - cumsum_mtr_pred)) %>%
-      filter(cumsum50 == min(cumsum50)) %>%
+      filter(cumsum_mtr_pred >= 50) %>%
       group_by(year) %>%
       slice_head(n = 1) %>%
       mutate(label = paste0(ranked_hour, "hr")) %>%
@@ -52,8 +54,7 @@ for (radar in names(radars_named)) {
       select(year, cumsum_mtr_pred, ranked_hour, label) -> cumsum_100hrs_pred
 
     mtr_truth %>%
-      mutate(cumsum50 = abs(50 - cumsum_mtr_truth)) %>%
-      filter(cumsum50 == min(cumsum50)) %>%
+      filter(cumsum_mtr_truth >= 50) %>%
       group_by(year) %>%
       slice_head(n = 1) %>%
       mutate(label = paste0(ranked_hour, "hr")) %>%
@@ -98,6 +99,7 @@ for (radar in names(radars_named)) {
                 min_50perc = min(ranked_hour),
                 max_50perc = max(ranked_hour))
 
+    years <- levels(mtr_pred$year)
     observable_colors <- pal_observable(palette = c("observable10"), alpha = 1)(8)
     observable_colors <- c(observable_colors, "#000000")
 
@@ -170,7 +172,7 @@ for (radar in names(radars_named)) {
 }
 }
 
-Sys.glob(murmuR_path("models/cum_mtr_ranked_hours/*")) %>%
+Sys.glob(murmuR_path("models/cum_mtr_ranked_hours/label_points_*.RDS")) %>%
   lapply(readRDS) %>%
   bind_rows() -> hours_cum_mtr
 
@@ -251,5 +253,5 @@ left_join(mt_in_100hrs, hrs_for_50perc) %>%
          `100hr measurements` = truth_100hr, `100hr model` = pred_100hr,
          `50% measurements` = truth_50perc, `50% model` = pred_50perc) %>%
   # identity()
-  tt() # %>%
+  tinytable::tt() # %>%
   # print("latex")
